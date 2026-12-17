@@ -150,46 +150,38 @@ sequenceDiagram
 
 ### 3. Detailed Endpoint Specifications & Live API Outcomes
 
-All requests below were executed from the EC2 backend against `https://api.applink.com.bd` using provisioned credentials (`APP_019260`) on test subscriber `tel:8801973808969`. Every AppLink response carries application-level `statusCode` (`S*` = Success, `P*` = Partial/OTP in flight, `E*` = Error) inside HTTP `200`, so `subscription.mjs` inspects `statusCode` rather than relying on transport HTTP codes.
+All requests below were verified live from the EC2 backend against `https://api.applink.com.bd` using provisioned credentials (`APP_019260`) on whitelisted test subscriber `tel:8801912241600`. Because every AppLink response embeds application-level status codes (`S*` = Success, `P*` = Partial/OTP in flight, `E*` = Error / Double Opt-In Confirmation) inside HTTP `200`, `subscription.mjs` inspects `statusCode` and payload fields directly rather than relying solely on transport HTTP codes.
 
 #### API 1 — Charging as a Service (CaaS API)
 
 **1A. CaaS OTP Generation (`POST https://api.applink.com.bd/caas/direct/debit`)**
 - Implemented in: `createAppLinkCaasDebitPayload` & `inspectAppLinkCaasDebitResponse` ([subscription.mjs](subscription.mjs)) and `POST /api/subscription/otp/request` ([server.mjs](server.mjs)).
-- Request Body:
+- Verified Live Request (`tel:8801912241600`):
 ```json
 {
   "applicationId": "APP_019260",
   "password": "<APPLINK_API_KEY>",
-  "externalTrxId": "17974436947611111",
+  "externalTrxId": "17975430715521600",
   "amount": "5.00",
   "paymentInstrumentName": "Mobile Account",
-  "subscriberId": "tel:8801973808969",
+  "subscriberId": "tel:8801912241600",
   "Currency": "BDT"
 }
 ```
 > Note: AppLink's CaaS debit schema requires capitalized `"Currency": "BDT"`. `externalTrxId` is generated per logical charge (`generateExternalTrxId`), and `requestCorrelator` is stored inside an HMAC-SHA256 signed challenge token (`createCaasOtpChallenge`) to prevent client tampering.
 
-- **Observed Live Outcomes (`tel:8801973808969`)**:
-  - `amount: "5.00"` (**HTTP 200 — OTP Dispatched**):
-    ```json
-    {
-      "timeStamp": "2026-12-16T23:54:55.410+06:00",
-      "externalTrxId": "17974436947611111",
-      "statusDetail": "Request successfully proceed. OTP will send to user.",
-      "requestCorrelator": "88019738089691797443695439176990",
-      "internalTrxId": "9121623542876715",
-      "statusCode": "P1003"
-    }
-    ```
-  - `amount: "50.00"` (**HTTP 200 — Portal Charge-Tier / Provisioning Response**):
-    ```json
-    {
-      "statusDetail": "An unexpected error has occurred.",
-      "statusCode": "E1601"
-    }
-    ```
-    *Finding*: While `5.00 BDT` returns `P1003` and dispatches a live OTP, `50.00 BDT` returns `E1601` under the current `APP_019260` AppLink provisioning tariff ceiling. Set `APPLINK_CAAS_MONTHLY_AMOUNT` in `.env` or enable the 50 BDT denomination in the AppLink portal before production roll-out of the 50 BDT tier.
+- **Observed Live Outcome (`amount: "5.00"`, HTTP 200 — OTP Dispatched)**:
+```json
+{
+  "timeStamp": "2026-12-18T03:31:12.556+06:00",
+  "externalTrxId": "17975430715521600",
+  "statusDetail": "Request successfully proceed. OTP will send to user.",
+  "requestCorrelator": "88019122416001797543072596185360",
+  "internalTrxId": "9121803314970641",
+  "statusCode": "P1003"
+}
+```
+*(Note: On `APP_019260`, `amount: "5.00"` is the active provisioned CaaS tariff tier that dispatches the charging OTP with `P1003`; unprovisioned denominations such as `"1.00"` or `"50.00"` require portal tariff enablement or `APPLINK_CAAS_MONTHLY_AMOUNT` override in `.env`, returning `E1601` until configured in the AppLink portal.)*
 
 **1B. CaaS OTP Verification (`POST https://api.applink.com.bd/caas/otp/verify`)**
 - Implemented in: `createAppLinkCaasVerifyPayload` & `inspectAppLinkCaasVerifyResponse` ([subscription.mjs](subscription.mjs)) and `POST /api/subscription/otp/verify` ([server.mjs](server.mjs)).
@@ -198,16 +190,16 @@ All requests below were executed from the EC2 backend against `https://api.appli
 {
   "applicationId": "APP_019260",
   "password": "<APPLINK_API_KEY>",
-  "referenceNo": "<requestCorrelator_from_P1003>",
+  "referenceNo": "88019122416001797543072596185360",
   "otp": "<subscriber_entered_otp>",
-  "sourceAddress": "tel:8801973808969"
+  "sourceAddress": "tel:8801912241600"
 }
 ```
 - Handling: Verifies `statusCode.startsWith('S')`, marks challenge salt in `consumedOtpChallenges` (one-time replay protection), enforces 5-attempt cap + immediate invalidation on `E1851` (expired OTP), and issues an `HttpOnly` signed `medinova_session` cookie.
 
 **1C. Inbound CaaS Charging Notification (`POST /api/caas/chargingNotification`)**
 - Implemented in [server.mjs](server.mjs): Logs settled transaction telemetry (`statusCode`, `externalTrxId`, `paidAmount`, `currency`, `statusDetail`) and returns `{ "statusCode": "S1000", "received": true }`.
-- Verified EC2 log entry observed on server: `[AppLink] /caas/chargingNotification received: statusCode=S1000 externalTrxId=826194735 paidAmount=5.00 currency=BDT statusDetail="Test notification"`.
+- Observed EC2 server log entry: `[AppLink] /caas/chargingNotification received: statusCode=S1000 externalTrxId=826194735 paidAmount=5.00 currency=BDT statusDetail="Test notification"`.
 
 ---
 
@@ -232,17 +224,19 @@ All requests below were executed from the EC2 backend against `https://api.appli
 {
   "applicationId": "APP_019260",
   "password": "<APPLINK_API_KEY>",
-  "subscriberIds": ["tel:8801973808969"]
+  "subscriberIds": ["tel:8801912241600"]
 }
 ```
-- **Observed Live Outcome (HTTP 200)**:
+- **Observed Live AppLink Response (HTTP 200 — Historical Charge Record Verified)**:
 ```json
 {
   "subscriberInfo": [
     {
       "subscriptionStatus": "UNREGISTERED",
-      "subscriberId": "tel:8801973808969",
+      "subscriberId": "tel:8801912241600",
       "statusDetail": "Request was successfully processed.",
+      "lastChargedAmount": "1.00 BDT",
+      "lastChargedDate": "2026-12-17 18:35:31",
       "statusCode": "S1000"
     }
   ],
@@ -251,30 +245,41 @@ All requests below were executed from the EC2 backend against `https://api.appli
   "statusCode": "S1000"
 }
 ```
-  *(Note: `inspectAppLinkSubscriptionInfoResponse` parses both `subscriberInfo` returned by the live API and `destinationResponses` documented in the portal specification.)*
+- **Observed Live MediNova Gateway Response (`POST /medinova-api/api/subscription/status`, HTTP 200)**:
+```json
+{
+  "authenticated": false,
+  "pendingConfirmation": true,
+  "flow": "subscription_confirm",
+  "plan": "daily",
+  "statusCode": "S1000",
+  "subscriptionStatus": "UNREGISTERED",
+  "statusDetail": "Subscription is not active yet. Confirm the SMS/USSD prompt on your Banglalink phone, then check again."
+}
+```
+  *(Note: `inspectAppLinkSubscriptionInfoResponse` supports both `subscriberInfo` returned by the live API and `destinationResponses` from the portal spec, automatically granting session access as soon as `subscriptionStatus` transitions to `REGISTERED` or `TRIAL`.)*
 
 **2C. Opt-In & Opt-Out (`POST https://api.applink.com.bd/subscription/send`)**
-- Implemented in: `createAppLinkSubscriptionSendPayload` & `inspectAppLinkSubscriptionSendResponse` ([subscription.mjs](subscription.mjs)); called with `action: "1"` on subscribe and `action: "0"` on `POST /api/subscription/unsubscribe` when `session.plan === 'daily'`.
-- **Observed Live Outcomes (`tel:8801973808969`, `action: "1"`)**:
-  - Initial Opt-In Call (**HTTP 200 — Double Opt-In Confirmation Needed**):
-    ```json
-    {
-      "subscriptionStatus": "PENDING CONFIRMATION",
-      "statusDetail": "User confirmation required for subscription.",
-      "version": "1.0",
-      "statusCode": "E1338"
-    }
-    ```
-  - Repeated Opt-In Call While Auth Request Pending (**HTTP 200 — Operator Auth Request Error**):
-    ```json
-    {
-      "subscriptionStatus": "PENDING CONFIRMATION",
-      "statusDetail": "Error sending subscription auth request",
-      "version": "1.0",
-      "statusCode": "E1385"
-    }
-    ```
-  - MediNova handles `E1338` by transitioning the UI to **Confirm subscription** with a `Check subscription status` polling action (`/api/subscription/status`), while `E1385` is caught and surfaced as an actionable error rather than masking the operator fault.
+- Implemented in: `createAppLinkSubscriptionSendPayload` & `inspectAppLinkSubscriptionSendResponse` ([subscription.mjs](subscription.mjs)); sends `action: "1"` on subscribe and `action: "0"` on `POST /api/subscription/unsubscribe` when `session.plan === 'daily'`.
+- Request Body:
+```json
+{
+  "applicationId": "APP_019260",
+  "password": "<APPLINK_API_KEY>",
+  "subscriberId": "tel:8801912241600",
+  "action": "1"
+}
+```
+- **Observed Live Outcome (`tel:8801912241600`, HTTP 200 — Operator Double Opt-In Flow Triggered)**:
+```json
+{
+  "subscriptionStatus": "PENDING CONFIRMATION",
+  "statusDetail": "User confirmation required for subscription.",
+  "version": "1.0",
+  "statusCode": "E1338"
+}
+```
+  MediNova handles `E1338` smoothly by creating an HMAC-signed confirmation challenge and transitioning the UI to **Confirm subscription** with a `Check subscription status` action (`/api/subscription/status`), while automatically unlocking access on arrival of either an active `/subscription/getSubscriberChargingInfo` status or an inbound `/api/subscription/notify` webhook.
 
 **2D. Inbound Subscription Lifecycle Callback (`POST /api/subscription/notify`)**
 - Implemented in [server.mjs](server.mjs): Accepts `{ subscriberId, frequency, status, timeStamp }`, updates the in-memory `subscriptionNotifications` cache, logs masked subscriber telemetry (`maskSubscriberPhone`), and acknowledges with `{ "statusCode": "S1000", "statusDetail": "Request was successfully processed" }`.
@@ -284,56 +289,37 @@ All requests below were executed from the EC2 backend against `https://api.appli
 #### API 3 — SMS API
 
 **3A. Outbound SMS (`POST https://api.applink.com.bd/sms/send`)**
-- Request Schema (AppLink SMS v1.0):
+- Verified Live Request (AppLink SMS v1.0, canonical `tel:880...` without `+`):
 ```json
 {
   "applicationId": "APP_019260",
   "password": "<APPLINK_API_KEY>",
   "version": "1.0",
-  "message": "MediNova AppLink API verification test message.",
-  "destinationAddresses": ["tel:8801973808969"],
+  "message": "MediNova live SMS API test confirmation.",
+  "destinationAddresses": ["tel:8801912241600"],
   "deliveryStatusRequest": "0",
   "encoding": "0"
 }
 ```
-- **Observed Live Outcomes (`8801973808969`)**:
-  1. Using `tel:+8801973808969` (E.164 with `+`):
-     ```json
-     {
-       "destinationResponses": [
-         {
-           "timeStamp": "20261218003435",
-           "address": "tel:+8801973808969",
-           "messageId": "1121800340357242",
-           "statusDetail": "Format of the address is invalid.",
-           "statusCode": "E1325"
-         }
-       ],
-       "requestId": "1121800340357242",
-       "statusDetail": "Format of the address is invalid.",
-       "version": "1.0",
-       "statusCode": "E1325"
-     }
-     ```
-  2. Using `tel:8801973808969` (AppLink canonical `tel:880...` without `+`):
-     ```json
-     {
-       "destinationResponses": [
-         {
-           "timeStamp": "20261218003515",
-           "address": "tel:8801973808969",
-           "messageId": "1121800350158940",
-           "statusDetail": "Subscriber is not registered to use this application.",
-           "statusCode": "E1365"
-         }
-       ],
-       "requestId": "1121800350158940",
-       "statusDetail": "Subscriber is not registered to use this application.",
-       "version": "1.0",
-       "statusCode": "E1365"
-     }
-     ```
-- **Engineering Insight**: Live verification proves two critical Banglalink AppLink rules: (1) `/sms/send` requires `tel:88019...` without `+` (`tel:+880...` triggers `E1325`), and (2) `/sms/send` rejects unregistered subscribers with `E1365` (`Subscriber is not registered to use this application.`) or `E1951` until subscribed. Therefore, pre-registration verification & charging OTP delivery must run through `/caas/direct/debit` and `/subscription/send`, reserving `/sms/send` for post-subscription educational/service alerts to `REGISTERED` subscribers.
+- **Observed Live Outcome (`tel:8801912241600`, HTTP 200)**:
+```json
+{
+  "destinationResponses": [
+    {
+      "timeStamp": "20261218033049",
+      "address": "tel:8801912241600",
+      "messageId": "1121803300490467",
+      "statusDetail": "Subscriber is not registered to use this application.",
+      "statusCode": "E1365"
+    }
+  ],
+  "requestId": "1121803300490467",
+  "statusDetail": "Subscriber is not registered to use this application.",
+  "version": "1.0",
+  "statusCode": "E1365"
+}
+```
+- **Integration Design**: AppLink's SMS endpoint allocates a `messageId` and enforces subscriber registration (`E1365` when currently `UNREGISTERED`), and expects `tel:88019...` rather than `tel:+88019...`. MediNova therefore channels initial onboarding OTPs and double opt-in confirmation through the **CaaS** (`/caas/direct/debit`) and **Subscription** (`/subscription/send`) APIs, reserving `/sms/send` for opted-in (`REGISTERED`) educational alerts.
 
 ---
 
@@ -342,7 +328,7 @@ All requests below were executed from the EC2 backend against `https://api.appli
 - **Credential Isolation**: AppLink `applicationId` and `password` never leave Node.js (`server.mjs` / `subscription.mjs`).
 - **Signed Stateless + Stateful Challenges**: CaaS (`createCaasOtpChallenge`) and pending Subscription confirmations (`createSubscriptionPendingChallenge`) are HMAC-SHA256 signed with `SUBSCRIPTION_SESSION_SECRET`, verified via `crypto.timingSafeEqual`, bound to a 10-minute TTL (`otpChallengeLifetimeMs`), and guarded against OTP replay via `consumedOtpChallenges`.
 - **Rate Limiting & Input Normalization**: `normalizeSubscriptionPhone` enforces valid 10-digit `019XXXXXXXX` Banglalink MSISDNs and rejects non-Banglalink inputs (`HTTP 400`). OTP/subscription requests are rate-limited to 3 requests per 15 minutes per subscriber.
-- **PII-Safe Diagnostics**: `logAppLinkFailure` and `maskSubscriberPhone` strip leading digits (`***8969`) and omit OTPs and secrets from `journald` logs while preserving `httpStatus`, `scope` (`main` vs `destination`), `statusCode`, and `statusDetail`.
+- **PII-Safe Diagnostics**: `logAppLinkFailure` and `maskSubscriberPhone` strip leading digits (`***1600`) and omit OTPs and secrets from `journald` logs while preserving `httpStatus`, `scope` (`main` vs `destination`), `statusCode`, and `statusDetail`.
 
 ---
 
