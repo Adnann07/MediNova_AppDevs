@@ -1,5 +1,7 @@
 # MediNova — Banglalink AppLink-Powered Clinical Simulation & Bangla First-Aid Platform
 
+**MediNova App Features** https://drive.google.com/drive/folders/1y6pV2kejuSYLMMp7IhmoEx5f4HHk3tCd?usp=sharing
+
 **MediNova** is a full-stack Flutter + Node.js medical education and first-aid training platform built around **Banglalink AppLink** telecom APIs (`CaaS`, `Subscription`, and `SMS`) for flexible micro-billing and subscriber lifecycle management in Bangladesh.
 
 It serves two primary user groups through a unified mobile client (`Flutter 3.44.2`) backed by a dedicated EC2 API gateway (`Node.js`):
