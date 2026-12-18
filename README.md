@@ -451,6 +451,28 @@ Implemented in [lib/cpr_coach_logic.dart](lib/cpr_coach_logic.dart) and [lib/cpr
 
 ---
 
+
+---
+
+## MediNova — Application Screenshots
+
+<p align="center">
+  <img src="features/03f3ac9d-223f-4a9e-bcdb-219d4fd368d0.jpg" width="30%" />
+  <img src="features/4f16cd2c-bbf3-483e-a87a-3421a28a0a29.jpg" width="30%" />
+  <img src="features/d2e94c26-ac88-4fb1-b500-e097b847695c.jpg" width="30%" />
+</p>
+
+<p align="center">
+  <img src="features/e73becc3-6389-44f8-b34e-c404893754c7.jpg" width="30%" />
+  <img src="features/f33f907a-e1cc-4278-a143-1bf362c1bb1e.jpg" width="30%" />
+  <img src="features/f4870a15-c2e3-4ef5-b112-dced928ca869.jpg" width="30%" />
+</p>
+
+<p align="center">
+  <i>MediNova mobile application — Clinical simulation, medical learning, diagnostic practice and first-aid training.</i>
+</p>
+
+
 ## Backend REST API Reference
 
 Served via `http://18.212.97.50/medinova-api/api/*` (proxied to `127.0.0.1:8787`). All `/api/*` endpoints except `/api/health`, `/api/subscription/*` public routes, and inbound AppLink callbacks require a valid `medinova_session` cookie.
